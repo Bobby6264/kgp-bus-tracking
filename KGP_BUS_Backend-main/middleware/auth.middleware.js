@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { pool } from "../config/db.js";
+import { isAllowedAccount } from "../config/access.js";
 import { logger } from '../utilities/logger.js';
 
 export const checkForUserAuthentication = (req, res, next) => {
@@ -14,7 +14,10 @@ export const checkForUserAuthentication = (req, res, next) => {
     
     try {
       const decodedToken = jwt.verify(token, process.env.JWT_SECRET || process.env.JWT_KEY);
-      
+      if (!isAllowedAccount(decodedToken.email)) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
       // Ensure id property is present alongside userId for compatibility
       if (decodedToken.userId && !decodedToken.id) {
         decodedToken.id = decodedToken.userId;

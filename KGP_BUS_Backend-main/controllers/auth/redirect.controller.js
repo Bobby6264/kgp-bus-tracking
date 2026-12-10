@@ -6,7 +6,7 @@ export const driverpage = asyncHandler(async (req, res) => {
   
   // Check if user is a driver
   const result = await pool.query(
-    'SELECT * FROM users WHERE id = $1 AND role = $2',
+    'SELECT id, username, email, role, created_at FROM users WHERE id = $1 AND role = $2',
     [userId, 'driver']
   );
   
@@ -25,7 +25,7 @@ export const userpage = asyncHandler(async (req, res) => {
   
   // Verify user exists
   const result = await pool.query(
-    'SELECT * FROM users WHERE id = $1',
+    'SELECT id, username, email, role, created_at FROM users WHERE id = $1',
     [userId]
   );
   
@@ -44,7 +44,7 @@ export const adminpage = asyncHandler(async (req, res) => {
   
   // Check if user has role = 'admin' instead of is_admin = true
   const result = await pool.query(
-    'SELECT * FROM users WHERE id = $1 AND role = $2',
+    'SELECT id, username, email, role, created_at FROM users WHERE id = $1 AND role = $2',
     [userId, 'admin']
   );
   

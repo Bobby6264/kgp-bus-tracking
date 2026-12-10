@@ -11,6 +11,12 @@ const router = Router();
 
 // Apply authentication middleware to all profile routes
 router.use(checkForUserAuthentication);
+router.param('user_id', (req, res, next, userId) => {
+  if (String(req.userData.userId || req.userData.id) !== userId) {
+    return res.status(403).json({ message: 'Access denied.' });
+  }
+  next();
+});
 
 // Log when router is initialized
 logger.info('Profile router initialized');

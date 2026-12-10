@@ -141,15 +141,17 @@ function App() {
     }
   };
 
+  const privateAccess = process.env.REACT_APP_PRIVATE_ACCESS === "true";
+
   return (
     <Router {...router}>
-      <NotificationToast />
+      {user && <NotificationToast />}
       <Header user={user} updateUser={updateUser} />
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={privateAccess && !user ? <Navigate to="/login" replace /> : <Home />} />
         <Route path="/login" element={<Login setUser={updateUser} />} />
-        <Route path="/signup" element={<Register setUser={updateUser} />} />
-        <Route path="/about" element={<About />} />
+        <Route path="/signup" element={privateAccess ? <Navigate to="/login" replace /> : <Register setUser={updateUser} />} />
+        <Route path="/about" element={privateAccess && !user ? <Navigate to="/login" replace /> : <About />} />
 
         {/* Protected routes with role-based access */}
         <Route path="/logged_in/admin/:id" element={

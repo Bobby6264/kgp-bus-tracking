@@ -1,6 +1,7 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { pool } from './config/db.js';
+import { isAllowedAccount } from './config/access.js';
 import { isAllowedOrigin } from './config/origins.js';
 import { setLiveBusLocation, setLiveUserLocation, queueLocationForBatchInsert } from './config/redis.js';
 
@@ -77,28 +78,35 @@ export const initSocket = (httpServer) => {
         pingInterval: 5000
     });
 
-    if (usesDatabaseRelay) {
-        io.use(async (_socket, next) => {
-            try {
-                await subscribeToRelay();
-                next();
-            } catch {
-                next(new Error('Live tracking temporarily unavailable'));
-            }
-        });
-    }
+    const getSocketUser = (socket) => {
+        try {
+            const user = jwt.verify(socket.handshake.auth.token, process.env.JWT_SECRET || process.env.JWT_KEY);
+            return isAllowedAccount(user.email) ? user : null;
+        } catch {
+            return null;
+        }
+    };
+
+    io.use(async (socket, next) => {
+        if (!getSocketUser(socket)) return next(new Error('Authentication required'));
+        try {
+            if (usesDatabaseRelay) await subscribeToRelay();
+            next();
+        } catch {
+            next(new Error('Live tracking temporarily unavailable'));
+        }
+    });
 
     io.on('connection', (socket) => {
-        const getSocketUser = () => {
-            try {
-                return jwt.verify(socket.handshake.auth.token, process.env.JWT_SECRET || process.env.JWT_KEY);
-            } catch {
-                return null;
-            }
-        };
+        // Close the session when its JWT expires, including passive room subscriptions.
+        const expiresAt = getSocketUser(socket)?.exp;
+        if (expiresAt) {
+            const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, expiresAt * 1000 - Date.now()));
+            socket.once('disconnect', () => clearTimeout(expiryTimer));
+        }
 
         const canUpdateBus = async (busId) => {
-            const user = getSocketUser();
+            const user = getSocketUser(socket);
             if (user?.role !== 'driver' || !Number.isSafeInteger(Number(busId)) || Number(busId) <= 0) return false;
             try {
                 const result = await pool.query(
@@ -142,7 +150,7 @@ export const initSocket = (httpServer) => {
         });
 
         socket.on('subscribe_admin_tracking', () => {
-            if (getSocketUser()?.role === 'admin') socket.join('admin_user_tracking');
+            if (getSocketUser(socket)?.role === 'admin') socket.join('admin_user_tracking');
         });
 
         // Driver Live Location Update
@@ -183,7 +191,7 @@ export const initSocket = (httpServer) => {
 
         // Passenger / User Live Location Update
         runSocketWrite('user_location_update', async (data) => {
-            const user = getSocketUser();
+            const user = getSocketUser(socket);
             if (!user || !data || !isValidLocation(data) || String(user.userId) !== String(data.userId)) return;
 
             const userPayload = {
@@ -209,7 +217,7 @@ export const initSocket = (httpServer) => {
 
         // Broadcast Notification Event
         runSocketWrite('send_system_announcement', async (data) => {
-            if (getSocketUser()?.role === 'admin') await publishEvent([], 'system_notification', data);
+            if (getSocketUser(socket)?.role === 'admin') await publishEvent([], 'system_notification', data);
         });
 
         socket.on('disconnect', () => {

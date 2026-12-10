@@ -652,7 +652,11 @@ const BusTracking = ({ userLocation, setUserLocation, hideDropdown = false, sele
   useEffect(() => {
     if (!selectedBusState?.id) return;
 
-    const socket = io(backendUrl, { withCredentials: true, transports: ['websocket'] });
+    const socket = io(backendUrl, {
+      auth: (callback) => callback({ token: localStorage.getItem('jwtToken') }),
+      withCredentials: true,
+      transports: ['websocket']
+    });
 
     socket.on('connect', () => socket.emit('subscribe_bus', selectedBusState.id));
 

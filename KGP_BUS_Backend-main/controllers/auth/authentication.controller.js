@@ -4,6 +4,7 @@ import { asyncHandler } from "../../utilities/asyncHandler.js";
 import { logger } from "../../utilities/logger.js";
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { isAllowedAccount } from "../../config/access.js";
 
 // Register a new user
 export const registerUser = asyncHandler(async (req, res) => {
@@ -53,11 +54,15 @@ export const registerUser = asyncHandler(async (req, res) => {
 export const loginUser = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
-  if (!email || email.trim() === "") {
+  if (typeof email !== "string" || email.trim() === "") {
     return res.status(400).json({ message: "Email is required" });
   }
-  if (!password || password.trim() === "") {
+  if (typeof password !== "string" || password.trim() === "") {
     return res.status(400).json({ message: "Password is required" });
+  }
+
+  if (!isAllowedAccount(email)) {
+    return res.status(401).json({ message: "Invalid email or password" });
   }
 
   try {

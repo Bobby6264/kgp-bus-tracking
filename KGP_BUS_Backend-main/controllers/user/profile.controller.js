@@ -1,3 +1,4 @@
+import { privateAccess } from '../../config/access.js';
 import { pool } from "../../config/db.js";
 import { asyncHandler } from "../../utilities/asyncHandler.js";
 import bcrypt from "bcrypt";
@@ -38,6 +39,9 @@ export const getUserProfile = asyncHandler(async (req, res) => {
 export const updateUserProfile = asyncHandler(async (req, res) => {
   const userId = req.params.user_id || req.user.id;
   const { username, email } = req.body;
+  if (privateAccess && email && email !== req.userData.email) {
+    return res.status(403).json({ message: 'Email changes are disabled for private demo accounts.' });
+  }
   
   logger.info(`Updating profile for user ID: ${userId}`);
 

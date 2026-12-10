@@ -137,14 +137,14 @@ const LoginPage = ({ setUser }) => {
           </Form>
         </div>
         
-        <div className="noaccount">
+        {process.env.REACT_APP_PRIVATE_ACCESS !== "true" && <div className="noaccount">
           <p>
             Don't have an account?{" "}
             <span className="gotosignup" onClick={redirect_register} style={{ cursor: 'pointer' }}>
               Sign Up
             </span>
           </p>
-        </div>
+        </div>}
       </Container>
     </div>
   );
