@@ -8,7 +8,7 @@ export const getSocket = () => {
         socket = io(backendUrl, {
             auth: (callback) => callback({ token: localStorage.getItem('jwtToken') }),
             withCredentials: true,
-            transports: ['websocket', 'polling'],
+            transports: ['websocket'],
             autoConnect: true,
             reconnection: true,
             reconnectionAttempts: 10,

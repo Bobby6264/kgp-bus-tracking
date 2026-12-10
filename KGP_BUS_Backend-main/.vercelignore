@@ -1,0 +1,5 @@
+.env
+.env.*
+.neon
+node_modules
+.vercel

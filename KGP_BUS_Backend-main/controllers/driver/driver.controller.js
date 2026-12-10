@@ -125,12 +125,12 @@ export const updateLocation = asyncHandler(async (req, res) => {
             [busId, latitude, longitude]
         );
 
-        broadcastBusLocation({
+        await broadcastBusLocation({
             busId: result.rows[0].bus_id,
             latitude: Number(latitude),
             longitude: Number(longitude),
             timestamp: result.rows[0].timestamp
-        });
+        }).catch((error) => logger.warn("Live bus update could not be sent", { code: error.code }));
 
         logger.info(`Location updated for bus ID: ${busId}`);
         return res.status(200).json(

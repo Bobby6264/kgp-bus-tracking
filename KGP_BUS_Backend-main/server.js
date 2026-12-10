@@ -1,4 +1,6 @@
 import { Buffer } from 'buffer';
+import http from 'node:http';
+import { pathToFileURL } from 'node:url';
 if (!Buffer.SlowBuffer) {
   Buffer.SlowBuffer = Buffer;
 }
@@ -24,6 +26,7 @@ import profileRouter from "./routers/user/profile.router.js";
 import tripRouter from "./routers/user/trip.router.js"; 
 
 dotenv.config();
+if (process.env.VERCEL) process.env.TZ = 'Asia/Kolkata';
 const app = express();
 
 app.use(bodyParser.json({ limit: '5mb' }));
@@ -83,27 +86,23 @@ app.get('/api-status', (req, res) => {
   });
 });
 
-import http from 'http';
 import { initSocket } from './socket.js';
 
-// Start server with HTTP + Socket.io
-const PORT = process.env.PORT || 5000;
 const server = http.createServer(app);
-
-// Initialize Socket.io Server
 initSocket(server);
 
-try {
-  if (!(process.env.JWT_SECRET || process.env.JWT_KEY)) {
-    throw new Error('Set JWT_SECRET before starting the server.');
+if (!process.env.VERCEL && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    if (!(process.env.JWT_SECRET || process.env.JWT_KEY)) {
+      throw new Error('Set JWT_SECRET before starting the server.');
+    }
+    await connectDB();
+    const port = process.env.PORT || 5000;
+    server.listen(port, () => console.log(`Server & Socket.io running on port ${port}`));
+  } catch (error) {
+    console.error('Server startup failed:', error.message);
+    process.exit(1);
   }
-  await connectDB();
-  server.listen(PORT, () => {
-    console.log(`Server & Socket.io running on port ${PORT}`);
-  });
-} catch (error) {
-  console.error('Server startup failed:', error.message);
-  process.exit(1);
 }
 
-export default app;
+export default server;

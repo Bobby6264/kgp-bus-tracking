@@ -13,11 +13,56 @@ export const isValidLocation = ({ latitude, longitude }) =>
         && Number.isFinite(Number(value))
     ) && Math.abs(Number(latitude)) <= 90 && Math.abs(Number(longitude)) <= 180;
 
-export const broadcastBusLocation = (location) => {
-    driverHeartbeats.set(String(location.busId), Date.now());
-    io?.to('active_buses').to(`bus_${location.busId}`).to('admin_user_tracking')
-        .emit('bus_location_changed', location);
+const usesDatabaseRelay = Boolean(process.env.VERCEL || process.env.SOCKET_DB_RELAY === 'true');
+const relayChannel = 'kgp_bus_socket_events';
+let relaySubscription;
+
+const emitLocally = ({ rooms, event, payload }) => {
+    if (event === 'bus_location_changed') {
+        driverHeartbeats.set(String(payload.busId), Date.now());
+    }
+    if (rooms.length) io.to(rooms).emit(event, payload);
+    else io.emit(event, payload);
 };
+
+const subscribeToRelay = () => {
+    relaySubscription ??= (async () => {
+        const client = await pool.connect();
+        client.on('notification', ({ channel, payload }) => {
+            if (channel === relayChannel && payload) emitLocally(JSON.parse(payload));
+        });
+        client.once('error', () => {
+            relaySubscription = undefined;
+            client.release(true);
+            for (const socket of io.sockets.sockets.values()) socket.conn.close();
+        });
+        try {
+            await client.query('LISTEN kgp_bus_socket_events');
+        } catch (error) {
+            client.release(true);
+            throw error;
+        }
+    })().catch((error) => {
+        relaySubscription = undefined;
+        throw error;
+    });
+    return relaySubscription;
+};
+
+const publishEvent = async (rooms, event, payload) => {
+    const message = { rooms, event, payload };
+    if (usesDatabaseRelay) {
+        await pool.query('SELECT pg_notify($1, $2)', [relayChannel, JSON.stringify(message)]);
+    } else {
+        emitLocally(message);
+    }
+};
+
+export const broadcastBusLocation = (location) =>
+    publishEvent(['active_buses', `bus_${location.busId}`, 'admin_user_tracking'], 'bus_location_changed', location);
+
+export const broadcastTripStatus = (trip) =>
+    publishEvent(['active_buses', `bus_${trip.busId}`], 'trip_status_changed', trip);
 
 export const initSocket = (httpServer) => {
     io = new Server(httpServer, {
@@ -27,9 +72,21 @@ export const initSocket = (httpServer) => {
             credentials: true
         },
         allowRequest: (req, callback) => callback(null, isAllowedOrigin(req.headers.origin)),
+        transports: usesDatabaseRelay ? ['websocket'] : ['polling', 'websocket'],
         pingTimeout: 10000,
         pingInterval: 5000
     });
+
+    if (usesDatabaseRelay) {
+        io.use(async (_socket, next) => {
+            try {
+                await subscribeToRelay();
+                next();
+            } catch {
+                next(new Error('Live tracking temporarily unavailable'));
+            }
+        });
+    }
 
     io.on('connection', (socket) => {
         const getSocketUser = () => {
@@ -55,6 +112,16 @@ export const initSocket = (httpServer) => {
             }
         };
 
+        const runSocketWrite = (event, handler) => {
+            socket.on(event, async (data) => {
+                try {
+                    await handler(data);
+                } catch (error) {
+                    console.error(`Socket event ${event} failed:`, error.code || error.name);
+                }
+            });
+        };
+
         // Room Subscriptions
         socket.on('join_room', (roomName) => {
             if (roomName === 'active_buses') socket.join(roomName);
@@ -64,8 +131,10 @@ export const initSocket = (httpServer) => {
             socket.leave(roomName);
         });
 
-        socket.on('subscribe_bus', (busId) => {
-            socket.join(`bus_${busId}`);
+        socket.on('subscribe_bus', async (busId, acknowledge) => {
+            if (!Number.isSafeInteger(Number(busId)) || Number(busId) <= 0) return;
+            await socket.join(`bus_${Number(busId)}`);
+            if (typeof acknowledge === 'function') acknowledge();
         });
 
         socket.on('unsubscribe_bus', (busId) => {
@@ -77,7 +146,7 @@ export const initSocket = (httpServer) => {
         });
 
         // Driver Live Location Update
-        socket.on('driver_location_update', async (data) => {
+        runSocketWrite('driver_location_update', async (data) => {
             if (!data || !isValidLocation(data) || !await canUpdateBus(data.busId)) return;
 
             // Record driver heartbeat
@@ -92,14 +161,16 @@ export const initSocket = (httpServer) => {
                 timestamp: new Date().toISOString()
             };
 
-            // 1. Write to Redis In-Memory Cache (<1ms)
-            await setLiveBusLocation(data.busId, locationPayload);
-
-            // 2. Queue for 30s Database Batching
-            queueLocationForBatchInsert('bus', locationPayload);
-
-            // 3. Broadcast to all subscribed passengers & Admin
-            broadcastBusLocation(locationPayload);
+            if (usesDatabaseRelay) {
+                await pool.query(
+                    'INSERT INTO locations (bus_id, latitude, longitude) VALUES ($1, $2, $3)',
+                    [data.busId, locationPayload.latitude, locationPayload.longitude]
+                );
+            } else {
+                await setLiveBusLocation(data.busId, locationPayload);
+                queueLocationForBatchInsert('bus', locationPayload);
+            }
+            await broadcastBusLocation(locationPayload);
         });
 
         // Driver Heartbeat Ping
@@ -111,7 +182,7 @@ export const initSocket = (httpServer) => {
         });
 
         // Passenger / User Live Location Update
-        socket.on('user_location_update', async (data) => {
+        runSocketWrite('user_location_update', async (data) => {
             const user = getSocketUser();
             if (!user || !data || !isValidLocation(data) || String(user.userId) !== String(data.userId)) return;
 
@@ -124,19 +195,21 @@ export const initSocket = (httpServer) => {
                 timestamp: new Date().toISOString()
             };
 
-            // 1. Write to Redis
-            await setLiveUserLocation(data.userId, userPayload);
-
-            // 2. Queue for 30s DB batch
-            queueLocationForBatchInsert('user', userPayload);
-
-            // 3. Broadcast to Admin tracking room
-            io.to('admin_user_tracking').emit('user_location_changed', userPayload);
+            if (usesDatabaseRelay) {
+                await pool.query(
+                    'INSERT INTO user_locations (user_id, latitude, longitude) VALUES ($1, $2, $3)',
+                    [user.userId, userPayload.latitude, userPayload.longitude]
+                );
+            } else {
+                await setLiveUserLocation(user.userId, userPayload);
+                queueLocationForBatchInsert('user', userPayload);
+            }
+            await publishEvent(['admin_user_tracking'], 'user_location_changed', userPayload);
         });
 
         // Broadcast Notification Event
-        socket.on('send_system_announcement', (data) => {
-            if (getSocketUser()?.role === 'admin') io.emit('system_notification', data);
+        runSocketWrite('send_system_announcement', async (data) => {
+            if (getSocketUser()?.role === 'admin') await publishEvent([], 'system_notification', data);
         });
 
         socket.on('disconnect', () => {
@@ -149,6 +222,7 @@ export const initSocket = (httpServer) => {
         const now = Date.now();
         driverHeartbeats.forEach((lastPing, busId) => {
             if (now - lastPing > 15000) { // 15 seconds without ping/update
+                driverHeartbeats.delete(busId);
                 io.to(`bus_${busId}`).to('admin_user_tracking').emit('bus_network_status', {
                     busId,
                     status: 'SIGNAL_WEAK',
@@ -158,12 +232,5 @@ export const initSocket = (httpServer) => {
         });
     }, 5000);
 
-    return io;
-};
-
-export const getIO = () => {
-    if (!io) {
-        throw new Error('Socket.io not initialized!');
-    }
     return io;
 };

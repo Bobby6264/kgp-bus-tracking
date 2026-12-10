@@ -149,7 +149,7 @@ export const queueLocationForBatchInsert = (type, data) => {
 };
 
 // Background worker: Flush location queue to PostgreSQL every 30 seconds
-setInterval(async () => {
+if (!process.env.VERCEL) setInterval(async () => {
     if (locationBatchQueue.buses.length > 0) {
         const batch = [...locationBatchQueue.buses];
         locationBatchQueue.buses = [];

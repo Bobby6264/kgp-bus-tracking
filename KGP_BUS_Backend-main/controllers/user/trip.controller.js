@@ -2,7 +2,7 @@ import { pool } from '../../config/db.js';
 import { ApiResponse } from '../../utilities/ApiResponse.js';
 import { asyncHandler } from '../../utilities/asyncHandler.js';
 import { logger } from '../../utilities/logger.js';
-import { getIO } from '../../socket.js';
+import { broadcastTripStatus } from '../../socket.js';
 
 // Helper function to check if trip is within 1 hour of scheduled time
 function isWithinOneHour(tripDateStr, startTimeStr) {
@@ -65,18 +65,15 @@ export const cancelTrip = asyncHandler(async (req, res) => {
         const shouldNotify = isWithinOneHour(targetDate, start_time);
         if (shouldNotify) {
             try {
-                const io = getIO();
-                if (io) {
-                    const eventPayload = {
-                        busId: bus_id,
-                        repNo: tripRep,
-                        tripDate: targetDate,
-                        isCancelled: true,
-                        reason: cancelReason,
-                        cancelledAt: cancelledTrip.cancelled_at
-                    };
-                    io.to('active_buses').to(`bus_${bus_id}`).emit('trip_status_changed', eventPayload);
-                }
+                const eventPayload = {
+                    busId: bus_id,
+                    repNo: tripRep,
+                    tripDate: targetDate,
+                    isCancelled: true,
+                    reason: cancelReason,
+                    cancelledAt: cancelledTrip.cancelled_at
+                };
+                await broadcastTripStatus(eventPayload);
             } catch (socketErr) {
                 logger.warn('Socket broadcast failed for trip cancellation:', socketErr.message);
             }
@@ -123,17 +120,14 @@ export const uncancelTrip = asyncHandler(async (req, res) => {
         const shouldNotify = isWithinOneHour(targetDate, start_time);
         if (shouldNotify) {
             try {
-                const io = getIO();
-                if (io) {
-                    const eventPayload = {
-                        busId: bus_id,
-                        repNo: tripRep,
-                        tripDate: targetDate,
-                        isCancelled: false,
-                        reason: null
-                    };
-                    io.to('active_buses').to(`bus_${bus_id}`).emit('trip_status_changed', eventPayload);
-                }
+                const eventPayload = {
+                    busId: bus_id,
+                    repNo: tripRep,
+                    tripDate: targetDate,
+                    isCancelled: false,
+                    reason: null
+                };
+                await broadcastTripStatus(eventPayload);
             } catch (socketErr) {
                 logger.warn('Socket broadcast failed for trip reactivation:', socketErr.message);
             }

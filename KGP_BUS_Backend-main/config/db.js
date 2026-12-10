@@ -16,6 +16,7 @@ const pool = new Pool({
     }),
     ssl,
     options: '-c search_path=kgp_bus_track',
+    max: process.env.VERCEL ? 4 : 10,
     connectionTimeoutMillis: 10000
 });
 
